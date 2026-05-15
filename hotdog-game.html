@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Hotdog</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #3d1a00;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            border: 4px solid #DAA520;
+            border-radius: 10px;
+            box-shadow: 0 0 40px rgba(244, 196, 48, 0.4);
+            cursor: pointer;
+            display: block;
+        }
+        p {
+            color: #F4C430;
+            margin-top: 10px;
+            font-size: 14px;
+            letter-spacing: 1px;
+        }
+    </style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<p>CLICK or SPACE / ↑ to jump</p>
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+canvas.width = 480;
+canvas.height = 640;
+
+const GROUND_H = 55;
+const BOTTLE_W = 58;
+const BOTTLE_GAP = 165;
+const BOTTLE_SPEED = 2.8;
+const SPAWN_INTERVAL = 155;
+
+const STATE = { IDLE: 0, PLAYING: 1, DEAD: 2 };
+let state = STATE.IDLE;
+let bottles = [];
+let score = 0;
+let highScore = 0;
+let frame = 0;
+let deathTimer = 0;
+
+// ─── Hotdog ────────────────────────────────────────────────────────────────
+const dog = {
+    x: 110,
+    y: canvas.height / 2,
+    vy: 0,
+    gravity: 0.52,
+    jumpForce: -9.5,
+    rot: 0,
+    W: 62,
+    H: 32,
+    dead: false,
+
+    reset() {
+        this.y = canvas.height / 2;
+        this.vy = 0;
+        this.rot = 0;
+        this.dead = false;
+    },
+
+    jump() {
+        this.vy = this.jumpForce;
+    },
+
+    update() {
+        this.vy += this.gravity;
+        this.y += this.vy;
+        this.rot = Math.min(Math.max(this.vy * 3.5, -25), 90);
+
+        if (this.y - this.H / 2 < 0) {
+            this.y = this.H / 2;
+            this.vy = 1;
+        }
+    },
+
+    hitFloor() {
+        return this.y + this.H / 2 >= canvas.height - GROUND_H;
+    },
+
+    bounds() {
+        const pad = 6;
+        return {
+            x: this.x - this.W / 2 + pad,
+            y: this.y - this.H / 2 + pad,
+            w: this.W - pad * 2,
+            h: this.H - pad * 2,
+        };
+    },
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.rotate(this.rot * Math.PI / 180);
+        drawHotdog(0, 0, this.W, this.H);
+        ctx.restore();
+    }
+};
+
+// ─── Drawing helpers ────────────────────────────────────────────────────────
+function rr(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+}
+
+function drawHotdog(cx, cy, W, H) {
+    const bunH = H * 0.38;
+    const sH = H * 0.48;
+    const sW = W * 0.92;
+
+    // bun bottom
+    ctx.fillStyle = '#C8860A';
+    rr(cx - sW / 2, cy + sH * 0.15, sW, bunH, [0, 0, 10, 10]);
+    ctx.fill();
+
+    // bun bottom highlight
+    ctx.fillStyle = '#DAA520';
+    rr(cx - sW / 2 + 4, cy + sH * 0.15, sW - 8, 6, 3);
+    ctx.fill();
+
+    // sausage shadow
+    ctx.fillStyle = '#6B2318';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + 2, sW / 2, sH / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // sausage body
+    ctx.fillStyle = '#A0392A';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, sW / 2, sH / 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // sausage sheen
+    ctx.fillStyle = 'rgba(255,150,120,0.35)';
+    ctx.beginPath();
+    ctx.ellipse(cx - 6, cy - 6, sW / 5, sH / 4.5, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // mustard squiggle
+    ctx.save();
+    ctx.strokeStyle = '#F4C430';
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    const startX = cx - sW / 2 + 6;
+    const endX = cx + sW / 2 - 6;
+    const segW = (endX - startX) / 5;
+    ctx.moveTo(startX, cy);
+    for (let i = 0; i < 5; i++) {
+        const mx = startX + i * segW + segW * 0.5;
+        const my = cy + (i % 2 === 0 ? -5 : 5);
+        const ex = startX + (i + 1) * segW;
+        ctx.quadraticCurveTo(mx, my, ex, cy);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // bun top
+    ctx.fillStyle = '#C8860A';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - sH * 0.22, sW / 2, bunH * 0.72, 0, Math.PI, 0);
+    ctx.fill();
+
+    // bun top highlight
+    ctx.fillStyle = '#DAA520';
+    ctx.beginPath();
+    ctx.ellipse(cx, cy - sH * 0.22 - bunH * 0.3, sW / 3.5, bunH * 0.18, 0, Math.PI, 0);
+    ctx.fill();
+
+    // sesame seeds
+    ctx.fillStyle = '#FFF5CC';
+    [[-12, -9], [2, -12], [16, -8], [-22, -5]].forEach(([sx, sy]) => {
+        ctx.save();
+        ctx.translate(cx + sx, cy - sH * 0.22 + sy);
+        ctx.rotate(0.5);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 2.5, 4.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    });
+}
+
+function drawBottlePair(bx, gapTop, gapBottom) {
+    const nozzleW = 17, nozzleH = 30, capH = 13;
+    const bodyX = bx - BOTTLE_W / 2;
+
+    // ── Top bottle (upside-down, nozzle pointing down) ──
+    const topBodyH = gapTop - nozzleH - capH;
+
+    // body
+    ctx.fillStyle = '#F4C430';
+    rr(bodyX, 0, BOTTLE_W, Math.max(topBodyH, 0), [0, 0, 6, 6]);
+    ctx.fill();
+
+    // shine
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(bodyX + 5, 0, 9, Math.max(topBodyH - 5, 0));
+
+    // label
+    if (topBodyH > 90) {
+        ctx.fillStyle = '#c8960c';
+        rr(bodyX + 5, 15, BOTTLE_W - 10, 58, 4);
+        ctx.fill();
+        ctx.fillStyle = '#fff8dc';
+        ctx.font = 'bold 10px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('MUSTARD', bx, 42);
+        ctx.fillStyle = '#8B6914';
+        ctx.font = '8px Arial';
+        ctx.fillText('squeeze', bx, 55);
+        // French's style lines
+        ctx.strokeStyle = '#8B6914';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 3; i++) {
+            ctx.beginPath();
+            ctx.moveTo(bodyX + 8, 63 + i * 4);
+            ctx.lineTo(bodyX + BOTTLE_W - 8, 63 + i * 4);
+            ctx.stroke();
+        }
+    }
+
+    // cap
+    ctx.fillStyle = '#DAA520';
+    rr(bodyX + 4, topBodyH, BOTTLE_W - 8, capH, [0, 0, 4, 4]);
+    ctx.fill();
+    ctx.fillStyle = '#c8960c';
+    ctx.fillRect(bodyX + 4, topBodyH, BOTTLE_W - 8, 3);
+
+    // nozzle
+    const nozX = bx - nozzleW / 2;
+    ctx.fillStyle = '#b07d00';
+    rr(nozX, gapTop - nozzleH, nozzleW, nozzleH, [0, 0, 4, 4]);
+    ctx.fill();
+    ctx.fillStyle = '#8B6000';
+    ctx.fillRect(nozX, gapTop - nozzleH, nozzleW, 4);
+
+    // drip
+    ctx.fillStyle = '#F4C430';
+    ctx.beginPath();
+    ctx.arc(bx, gapTop + 3, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(bx - 4, gapTop - 3);
+    ctx.lineTo(bx + 4, gapTop - 3);
+    ctx.lineTo(bx, gapTop + 5);
+    ctx.fill();
+
+    // ── Bottom bottle (upright, nozzle pointing up) ──
+    const botBodyTop = gapBottom + nozzleH + capH;
+    const botBodyH = canvas.height - GROUND_H - botBodyTop;
+
+    // nozzle
+    ctx.fillStyle = '#b07d00';
+    rr(nozX, gapBottom, nozzleW, nozzleH, [4, 4, 0, 0]);
+    ctx.fill();
+    ctx.fillStyle = '#8B6000';
+    ctx.fillRect(nozX, gapBottom + nozzleH - 4, nozzleW, 4);
+
+    // drip
+    ctx.fillStyle = '#F4C430';
+    ctx.beginPath();
+    ctx.arc(bx, gapBottom - 3, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(bx - 4, gapBottom + 3);
+    ctx.lineTo(bx + 4, gapBottom + 3);
+    ctx.lineTo(bx, gapBottom - 5);
+    ctx.fill();
+
+    // cap
+    ctx.fillStyle = '#DAA520';
+    rr(bodyX + 4, gapBottom + nozzleH, BOTTLE_W - 8, capH, [4, 4, 0, 0]);
+    ctx.fill();
+    ctx.fillStyle = '#c8960c';
+    ctx.fillRect(bodyX + 4, gapBottom + nozzleH + capH - 3, BOTTLE_W - 8, 3);
+
+    // body
+    ctx.fillStyle = '#F4C430';
+    rr(bodyX, botBodyTop, BOTTLE_W, Math.max(botBodyH, 0), [6, 6, 0, 0]);
+    ctx.fill();
+
+    // shine
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(bodyX + 5, botBodyTop + 5, 9, Math.max(botBodyH - 10, 0));
+
+    // label
+    if (botBodyH > 90) {
+        ctx.fillStyle = '#c8960c';
+        rr(bodyX + 5, botBodyTop + 10, BOTTLE_W - 10, 58, 4);
+        ctx.fill();
+        ctx.fillStyle = '#fff8dc';
+        ctx.font = 'bold 10px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('MUSTARD', bx, botBodyTop + 36);
+        ctx.fillStyle = '#8B6914';
+        ctx.font = '8px Arial';
+        ctx.fillText('squeeze', bx, botBodyTop + 49);
+        ctx.strokeStyle = '#8B6914';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 3; i++) {
+            ctx.beginPath();
+            ctx.moveTo(bodyX + 8, botBodyTop + 56 + i * 4);
+            ctx.lineTo(bodyX + BOTTLE_W - 8, botBodyTop + 56 + i * 4);
+            ctx.stroke();
+        }
+    }
+}
+
+// ─── Background ─────────────────────────────────────────────────────────────
+let bgOffset = 0;
+function drawBackground() {
+    // sky
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, canvas.height - GROUND_H);
+    skyGrad.addColorStop(0, '#FFF8DC');
+    skyGrad.addColorStop(0.6, '#FFE87C');
+    skyGrad.addColorStop(1, '#FFCC00');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height - GROUND_H);
+
+    // floating food dots (decorative)
+    ctx.fillStyle = 'rgba(200,140,10,0.08)';
+    for (let i = 0; i < 8; i++) {
+        const bx = ((i * 73 + bgOffset * 0.3) % (canvas.width + 40)) - 20;
+        const by = 60 + (i * 83 % (canvas.height - GROUND_H - 120));
+        ctx.beginPath();
+        ctx.arc(bx, by, 18 + (i % 3) * 8, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // ground
+    const groundY = canvas.height - GROUND_H;
+    const gGrad = ctx.createLinearGradient(0, groundY, 0, canvas.height);
+    gGrad.addColorStop(0, '#8B5E14');
+    gGrad.addColorStop(1, '#5C3A0A');
+    ctx.fillStyle = gGrad;
+    ctx.fillRect(0, groundY, canvas.width, GROUND_H);
+
+    // ground stripe
+    ctx.fillStyle = '#DAA520';
+    ctx.fillRect(0, groundY, canvas.width, 4);
+
+    // checkerboard
+    const sq = 28;
+    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    for (let col = 0; col < Math.ceil(canvas.width / sq) + 1; col++) {
+        for (let row = 0; row < Math.ceil(GROUND_H / sq); row++) {
+            if ((col + row) % 2 === 0) {
+                const ox = (col * sq - bgOffset % sq);
+                ctx.fillRect(ox, groundY + row * sq, sq, sq);
+            }
+        }
+    }
+}
+
+// ─── Bottles ─────────────────────────────────────────────────────────────────
+function spawnBottle() {
+    const min = 80, max = canvas.height - GROUND_H - BOTTLE_GAP - 80;
+    const gapTop = min + Math.random() * (max - min);
+    bottles.push({ x: canvas.width + BOTTLE_W, gapTop, gapBottom: gapTop + BOTTLE_GAP, passed: false });
+}
+
+function updateBottles() {
+    if (frame % SPAWN_INTERVAL === 1) spawnBottle();
+    bottles.forEach(b => {
+        b.x -= BOTTLE_SPEED;
+        if (!b.passed && b.x + BOTTLE_W / 2 < dog.x) {
+            b.passed = true;
+            score++;
+        }
+    });
+    bottles = bottles.filter(b => b.x + BOTTLE_W > 0);
+}
+
+function checkCollisions() {
+    const d = dog.bounds();
+    for (const b of bottles) {
+        const left = b.x - BOTTLE_W / 2;
+        const right = b.x + BOTTLE_W / 2;
+        if (d.x + d.w > left && d.x < right) {
+            if (d.y < b.gapTop || d.y + d.h > b.gapBottom) return true;
+        }
+    }
+    return false;
+}
+
+// ─── HUD ─────────────────────────────────────────────────────────────────────
+function drawScore() {
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 44px Arial';
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillText(score, canvas.width / 2 + 2, 62);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(score, canvas.width / 2, 60);
+}
+
+function drawStartScreen() {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // title panel
+    ctx.fillStyle = '#F4C430';
+    rr(canvas.width / 2 - 165, 130, 330, 110, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#8B4513';
+    ctx.lineWidth = 3;
+    rr(canvas.width / 2 - 165, 130, 330, 110, 16);
+    ctx.stroke();
+
+    ctx.fillStyle = '#8B2500';
+    ctx.font = 'bold 48px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('FLAPPY', canvas.width / 2, 183);
+    ctx.fillText('HOTDOG!', canvas.width / 2, 228);
+
+    drawHotdog(canvas.width / 2, 305, 80, 42);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 19px Arial';
+    ctx.fillText('Tap / Click / Space to flap', canvas.width / 2, 375);
+    ctx.fillStyle = '#F4C430';
+    ctx.font = '17px Arial';
+    ctx.fillText('Dodge the mustard bottles!', canvas.width / 2, 406);
+
+    if (highScore > 0) {
+        ctx.fillStyle = '#ffe57a';
+        ctx.font = 'bold 20px Arial';
+        ctx.fillText(`Best: ${highScore}`, canvas.width / 2, 445);
+    }
+}
+
+function drawGameOver() {
+    // darken
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // panel
+    ctx.fillStyle = '#8B2500';
+    rr(canvas.width / 2 - 155, 175, 310, 230, 16);
+    ctx.fill();
+    ctx.strokeStyle = '#F4C430';
+    ctx.lineWidth = 4;
+    rr(canvas.width / 2 - 155, 175, 310, 230, 16);
+    ctx.stroke();
+
+    ctx.fillStyle = '#F4C430';
+    ctx.font = 'bold 40px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('SQUIRTED!', canvas.width / 2, 228);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '22px Arial';
+    ctx.fillText(`Score: ${score}`, canvas.width / 2, 275);
+
+    const isNew = score > 0 && score >= highScore;
+    ctx.fillStyle = isNew ? '#FFEB3B' : '#F4C430';
+    ctx.font = `${isNew ? 'bold' : ''} 22px Arial`;
+    ctx.fillText(isNew ? `NEW BEST: ${highScore}!` : `Best: ${highScore}`, canvas.width / 2, 315);
+
+    // retry button
+    ctx.fillStyle = '#F4C430';
+    rr(canvas.width / 2 - 105, 355, 210, 52, 12);
+    ctx.fill();
+    ctx.strokeStyle = '#8B4513';
+    ctx.lineWidth = 2;
+    rr(canvas.width / 2 - 105, 355, 210, 52, 12);
+    ctx.stroke();
+    ctx.fillStyle = '#8B2500';
+    ctx.font = 'bold 22px Arial';
+    ctx.fillText('Play Again!', canvas.width / 2, 388);
+}
+
+// ─── Input ────────────────────────────────────────────────────────────────────
+function handleInput() {
+    if (state === STATE.IDLE) {
+        state = STATE.PLAYING;
+        dog.reset();
+        bottles = [];
+        frame = 0;
+        score = 0;
+        deathTimer = 0;
+        dog.jump();
+    } else if (state === STATE.PLAYING) {
+        dog.jump();
+    } else if (state === STATE.DEAD && deathTimer > 30) {
+        state = STATE.IDLE;
+    }
+}
+
+canvas.addEventListener('click', handleInput);
+canvas.addEventListener('touchstart', e => { e.preventDefault(); handleInput(); }, { passive: false });
+document.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); handleInput(); }
+});
+
+// ─── Game Loop ────────────────────────────────────────────────────────────────
+function loop() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    if (state === STATE.PLAYING) {
+        frame++;
+        bgOffset += BOTTLE_SPEED;
+        updateBottles();
+        dog.update();
+
+        if (checkCollisions() || dog.hitFloor()) {
+            state = STATE.DEAD;
+            if (score > highScore) highScore = score;
+            dog.vy = -6;
+            deathTimer = 0;
+        }
+    }
+
+    if (state === STATE.DEAD) {
+        deathTimer++;
+        bgOffset += 0.5;
+        dog.update();
+        if (dog.hitFloor()) dog.vy = 0;
+    }
+
+    drawBackground();
+
+    bottles.forEach(b => drawBottlePair(b.x, b.gapTop, b.gapBottom));
+
+    dog.draw();
+
+    if (state === STATE.PLAYING) drawScore();
+    else if (state === STATE.IDLE) drawStartScreen();
+    else if (state === STATE.DEAD) { drawScore(); if (deathTimer > 30) drawGameOver(); }
+
+    requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
